@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SHADOW BLADE: VOID PROTOCOL</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; font-family: monospace; }
+        canvas { display: block; margin: auto; }
+        .ui-container { position: absolute; bottom: 30px; width: 100%; display: flex; justify-content: space-between; padding: 0 30px; box-sizing: border-box; pointer-events: none; z-index: 50; }
+        .btn { width: 75px; height: 75px; border-radius: 15px; background: rgba(0, 242, 255, 0.1); border: 2px solid #00f2ff; color: #00f2ff; font-weight: bold; display: flex; align-items: center; justify-content: center; pointer-events: auto; cursor: pointer; }
+        #top-ui { position: absolute; top: 20px; width: 100%; text-align: center; color: #00f2ff; z-index: 50; pointer-events: none; }
+        #reset-ui { position: absolute; top: 15px; right: 15px; z-index: 60; }
+        .reset-btn { background: rgba(255, 0, 85, 0.1); border: 1px solid #ff0055; color: #ff0055; padding: 8px 12px; cursor: pointer; border-radius: 4px; pointer-events: auto; }
+        #death-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 100; color: #ff0055; }
+    </style>
+</head>
+<body>
+
+    <div id="reset-ui"><button class="reset-btn" onclick="hardReset()">PURGE SYSTEM</button></div>
+    <div id="top-ui">
+        <div id="lvl-text" style="font-size: 24px;">LEVEL 1</div>
+        <div id="status-text" style="font-size: 12px; color: #ff0055; margin-top:5px;">SYSTEM STABLE</div>
+    </div>
+
+    <div id="death-screen">
+        <h1 style="font-size: 48px; margin:0;">CRITICAL FAILURE</h1>
+        <button style="margin-top:20px; padding:15px 40px; background:#ff0055; color:white; border:none;" onclick="location.reload()">RE-BOOT</button>
+    </div>
+
+    <div class="ui-container">
+        <div style="display:flex; gap:15px;"><div class="btn" id="btnL">L</div><div class="btn" id="btnR">R</div></div>
+        <div style="display:flex; gap:15px;"><div class="btn" id="btnJ">JUMP</div><div class="btn" id="btnS" style="border-color:#ff0055; color:#ff0055;">SLASH</div></div>
+    </div>
+
+    <script>
+    function hardReset() { if(confirm("Wipe all progress?")) { localStorage.removeItem('ninjaLevel'); location.reload(); } }
+    let currentLvl = parseInt(localStorage.getItem('ninjaLevel')) || 1;
+    let gameHasEnded = false;
+
+    class ShadowBlade extends Phaser.Scene {
+        constructor() { super('ShadowBlade'); }
+
+        preload() {
+            const assets = { 'ninja': '#00f2ff', 'mob_stalker': '#ff0055', 'mob_sentinel': '#ffaa00', 'mob_jumper': '#ffff00', 'mob_phantom': '#a000ff', 'mob_glitcher': '#00ff00', 'mob_seeker': '#ffffff', 'mob_void': '#00ffff', 'exit': '#00ff66' };
+            Object.entries(assets).forEach(([k,v]) => {
+                let t = this.textures.createCanvas(k, k==='mob_sentinel'?55:32, k==='mob_sentinel'?65:48);
+                t.context.fillStyle = v; t.context.fillRect(0,0,t.width,t.height); t.refresh();
+            });
+        }
+
+        create() {
+            const H = window.innerHeight;
+            this.isSlashing = false; this.canSlash = true; this.isDead = false; this.jumpCount = 0;
+            this.platforms = this.physics.add.staticGroup();
+            this.enemies = this.physics.add.group();
+
+            // Setup Platforms and Enemies
+            this.platforms.add(this.add.rectangle(0, H-100, 450, 40, 0x111111).setOrigin(0).setStrokeStyle(2, 0x00f2ff));
+            let lastX = 600;
+            let enemyCount = 2 + Math.floor(currentLvl / 3);
+
+            for(let i=0; i<enemyCount; i++) {
+                let x = lastX; let y = H - 150 - (Math.random() * 250);
+                let p = this.add.rectangle(x, y, 450, 30, 0x111111).setOrigin(0).setStrokeStyle(1, 0x00f2ff);
+                this.platforms.add(p);
+                if(currentLvl > 12 && Math.random() > 0.6) p.isGlitchy = true;
+
+                let pool = ['mob_stalker'];
+                if(currentLvl >= 3) pool.push('mob_sentinel');
+                if(currentLvl >= 6) pool.push('mob_jumper');
+                if(currentLvl >= 10) pool.push('mob_phantom');
+                if(currentLvl >= 15) pool.push('mob_glitcher');
+                if(currentLvl >= 25) pool.push('mob_seeker');
+                if(currentLvl >= 40) pool.push('mob_void');
+
+                let e = this.enemies.create(x+200, y-60, pool[Math.floor(Math.random()*pool.length)]);
+                e.type = e.texture.key;
+                if(e.type==='mob_seeker' || e.type==='mob_void') e.body.setAllowGravity(false); else e.body.setGravityY(2000);
+
+                if(i === enemyCount-1) {
+                    this.exitFlag = this.physics.add.sprite(x+380, y-80, 'exit').setAlpha(0);
+                    this.exitFlag.body.setAllowGravity(false);
+                }
+                lastX += 750;
+            }
+
+            this.player = this.physics.add.sprite(100, H-200, 'ninja');
+            this.player.body.setGravityY(2200).setDragX(3000);
+            this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
+
+            // --- DARK MODE / LANTERN LOGIC ---
+            if(currentLvl >= 20) {
+                this.lightOverlay = this.add.graphics().setDepth(100).setScrollFactor(0);
+                document.getElementById('status-text').innerText = "DARK MODE PROTOCOL ACTIVE";
+            }
+
+            this.physics.add.collider(this.player, this.platforms, (p, plat) => { if(plat.isGhost) this.player.body.checkCollision.down = false; else this.player.body.checkCollision.down = true; });
+            this.physics.add.collider(this.enemies, this.platforms);
+            this.physics.add.overlap(this.player, this.enemies, (p, e) => { if(!this.isSlashing && (e.type !== 'mob_glitcher' || e.alpha >= 1)) this.die(); });
+            this.physics.add.overlap(this.player, this.exitFlag, () => { if(this.exitFlag.alpha === 1) { currentLvl++; localStorage.setItem('ninjaLevel', currentLvl); location.reload(); } });
+
+            this.setupInput();
+            document.getElementById('lvl-text').innerText = `LEVEL ${currentLvl}`;
+        }
+
+        setupInput() {
+            const handle = (id, dir) => { document.getElementById(id).onpointerdown = (e) => { e.preventDefault(); this.mDir = dir; }; document.getElementById(id).onpointerup = () => this.mDir = 0; };
+            handle('btnL', -1); handle('btnR', 1);
+            document.getElementById('btnJ').onpointerdown = () => this.jump();
+            document.getElementById('btnS').onpointerdown = () => this.slash();
+            this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE,ENTER');
+        }
+
+        jump() { if(!this.isDead && (this.player.body.blocked.down || this.jumpCount < 2)) { this.player.setVelocityY(-950); this.jumpCount++; } }
+
+        slash() {
+            if(!this.canSlash || this.isDead) return;
+            this.canSlash = false; this.isSlashing = true;
+            let dir = this.player.flipX ? -1 : 1;
+            this.player.body.setAllowGravity(false); this.player.setVelocityY(0); this.player.setVelocityX(dir * 3800);
+
+            let hit = false;
+            this.enemies.getChildren().forEach(e => {
+                if(Phaser.Math.Distance.Between(this.player.x, this.player.y, e.x, e.y) < 400 && Math.sign(e.x-this.player.x) === dir) {
+                    if(e.type === 'mob_glitcher' && e.alpha < 1) return;
+                    e.destroy(); hit = true;
+                }
+            });
+
+            if(hit) {
+                this.time.delayedCall(60, () => {
+                    this.player.setVelocityX(dir * 500); this.player.body.setAllowGravity(true);
+                    this.jumpCount = 1; this.isSlashing = false;
+                    if(this.enemies.countActive() === 0) this.exitFlag.setAlpha(1);
+                });
+            } else { this.time.delayedCall(150, () => { this.isSlashing = false; this.player.body.setAllowGravity(true); }); }
+            this.time.delayedCall(400, () => this.canSlash = true);
+        }
+
+        die() { if(!this.isDead) { this.isDead = true; document.getElementById('death-screen').style.display='flex'; this.physics.world.pause(); } }
+
+        update(time) {
+            if(this.isDead) return;
+            if(this.player.body.blocked.down) this.jumpCount = 0;
+            if(Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE)) this.jump();
+            if(Phaser.Input.Keyboard.JustDown(this.keys.ENTER)) this.slash();
+
+            let moveX = (this.keys.A.isDown || this.mDir === -1) ? -1 : (this.keys.D.isDown || this.mDir === 1 ? 1 : 0);
+            if(!this.isSlashing) { this.player.setVelocityX(moveX * 600); if(moveX !== 0) this.player.setFlipX(moveX===-1); }
+            if(this.player.y > window.innerHeight) this.die();
+
+            // --- REALITY GLITCH EFFECTS ---
+            if(currentLvl >= 12 && Math.random() < 0.01) {
+                this.platforms.getChildren().forEach(p => { if(p.isGlitchy) { p.isGhost = !p.isGhost; p.setAlpha(p.isGhost?0.2:1); p.setStrokeStyle(2, p.isGhost?0xff0055:0x00f2ff); }});
+            }
+
+            // --- LANTERN RENDER ---
+            if(this.lightOverlay) {
+                this.lightOverlay.clear();
+                this.lightOverlay.fillStyle(0x000000, 0.98);
+                this.lightOverlay.fillRect(0,0,window.innerWidth,window.innerHeight);
+                this.lightOverlay.blendMode = Phaser.BlendModes.ERASE;
+                this.lightOverlay.fillStyle(0xffffff, 1);
+                // The "Lamp" circle
+                this.lightOverlay.fillCircle(this.player.x - this.cameras.main.scrollX, this.player.y - this.cameras.main.scrollY, 250);
+                this.lightOverlay.blendMode = Phaser.BlendModes.NORMAL;
+            }
+
+            this.enemies.getChildren().forEach(e => {
+                if(e.type === 'mob_jumper' && e.body.blocked.down && Math.random()<0.01) e.setVelocityY(-850);
+                if(e.type === 'mob_phantom' && Phaser.Math.Distance.Between(this.player.x, this.player.y, e.x, e.y) < 250 && Math.random()<0.05) e.x += (this.player.x > e.x ? -250 : 250);
+                if(e.type === 'mob_glitcher') e.setAlpha(Math.sin(time/200)>0?1:0.3);
+                if(e.type === 'mob_seeker') this.physics.moveToObject(e, this.player, 150);
+                if(e.type === 'mob_void' && Phaser.Math.Distance.Between(this.player.x, this.player.y, e.x, e.y) < 400) this.physics.moveToObject(this.player, e, 300);
+            });
+        }
+    }
+    new Phaser.Game({ type: Phaser.AUTO, width: window.innerWidth, height: window.innerHeight, physics: { default: 'arcade' }, scene: ShadowBlade });
+    </script>
+</body>
+</html>
